@@ -246,7 +246,7 @@ Redis is the fast path and the lock: `SET NX` claims the key atomically, so two 
 Transfers read a balance, check it, and write it back. Without a lock, two concurrent transfers can both pass the check and overspend. Rows are locked with `SELECT ... FOR UPDATE`, always in account-number order, so opposite transfers (A→B and B→A) cannot deadlock. This is covered by a Testcontainers test that fires 20 concurrent transfers at one account.
 
 **Why is there no `@Transactional` on `TransferService`?**
-A transfer calls Account Service over HTTP in the middle of its work. With `@Transactional`, it kept a database connection during that call and then needed a second one to save the transfer. Ten parallel transfers took all ten connections and waited for each other until they timed out. Now each query takes a connection only while it runs, and `open-in-view` is off for the same reason. A Testcontainers test runs 20 parallel transfers on a pool of 5 connections.
+A transfer calls Account Service over HTTP in the middle of its work. It used to run with `@Transactional(propagation = NOT_SUPPORTED)`, which means "no transaction" but still kept a database connection during that call. Saving the transfer then needed a second connection, so ten parallel transfers took all ten and waited for each other until they timed out. Now each query takes a connection only while it runs, and `open-in-view` is off for the same reason. A Testcontainers test runs 20 parallel transfers on a pool of 5 connections.
 
 **Why separate Redis instances per service?**
 Each service owns its own cache/rate-limit data. Shared Redis would create implicit coupling between services and make independent scaling harder.
