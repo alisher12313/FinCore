@@ -1,3 +1,7 @@
 spring:
   profiles:
     active: dev
+  jpa:
+    # With open-in-view a request keeps its database connection while it waits for
+    # account-service, so the pool runs dry under load.
+    open-in-view: false
