@@ -28,8 +28,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -40,7 +38,6 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 @Slf4j
 public class TransferService {
 
@@ -70,8 +67,10 @@ public class TransferService {
      *
      * No surrounding DB transaction: each save commits immediately. A transaction held
      * open across a remote call would also roll back the FAILED record on error.
+     *
+     * Don't add @Transactional to this class, not even with NOT_SUPPORTED. It keeps a database
+     * connection while account-service answers, and parallel transfers then use up the whole pool.
      */
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Transaction createTransfer(CreateTransferRequestDto dto, Jwt jwt) {
         UUID fromUserId = UUID.fromString(jwt.getSubject());
         String email = jwt.getClaim("email");

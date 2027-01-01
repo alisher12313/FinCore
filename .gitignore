@@ -51,3 +51,6 @@ failsafe-reports/
 # Temporary files
 tmp/
 temp/
+
+# Load test (contains access tokens)
+load-test/users.json

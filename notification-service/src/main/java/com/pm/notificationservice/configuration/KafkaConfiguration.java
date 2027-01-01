@@ -34,7 +34,8 @@ public class KafkaConfiguration {
         config.put(JacksonJsonDeserializer.USE_TYPE_INFO_HEADERS, true);
         config.put(JacksonJsonDeserializer.TYPE_MAPPINGS,
                 "accountFreezeEvent:com.pm.notificationservice.events.AccountFreezeEvent," +
-                        "accountUnfreezeEvent:com.pm.notificationservice.events.AccountUnfreezeEvent");
+                        "accountUnfreezeEvent:com.pm.notificationservice.events.AccountUnfreezeEvent," +
+                        "transferCompletedEvent:com.pm.notificationservice.events.TransferCompletedEvent");
         config.put(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS, JacksonJsonDeserializer.class);
         config.put(ConsumerConfig.GROUP_ID_CONFIG, "notification-service");
 
