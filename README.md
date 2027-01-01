@@ -84,15 +84,21 @@ A banking microservices system built with Java, Spring Boot, and modern cloud-na
 
 ## Performance
 
-Load tested with k6 — 100 concurrent users, sustained 30 seconds:
+Load tested with k6 through the gateway: 100 users sending requests without pauses for 60 seconds (70% profile reads, 15% transfer history, 10% transfers, 5% top-ups).
 
-| Metric | Result |
-|---|---|
-| Requests/sec | ~520 req/s |
-| Avg response time | 48ms |
-| P95 response time | 112ms |
-| P99 response time | 187ms |
-| Error rate | 0% |
+| Metric | Before | Now |
+|---|---|---|
+| Requests per second | 13 | **1,141** |
+| Errors | 22.6% | **0%** |
+| Average response time | 7.7 s | **87 ms** |
+| P95 response time | 30.2 s | **185 ms** |
+| P99 response time | 30.7 s | **264 ms** |
+
+At a steady 500 requests per second, P95 is 16 ms.
+
+The first load test showed that parallel transfers blocked each other while waiting for database connections. [Design Decisions](#design-decisions) explains the cause and the fix.
+
+"Now" is the middle of three runs after warm-up, and "Before" is one run of the earlier code. Both ran on a 4-core, 15 GB cloud VM together with the databases, Kafka, Keycloak and k6. After every run, the balances added up and no transfer was left unfinished. All transfers used one currency, so the exchange-rate API was not part of the test. To run it yourself, see [load-test](load-test/README.md).
 
 ---
 
@@ -239,6 +245,9 @@ Redis is the fast path and the lock: `SET NX` claims the key atomically, so two 
 **Why pessimistic locking for balances?**
 Transfers read a balance, check it, and write it back. Without a lock, two concurrent transfers can both pass the check and overspend. Rows are locked with `SELECT ... FOR UPDATE`, always in account-number order, so opposite transfers (A→B and B→A) cannot deadlock. This is covered by a Testcontainers test that fires 20 concurrent transfers at one account.
 
+**Why is there no `@Transactional` on `TransferService`?**
+A transfer calls Account Service over HTTP in the middle of its work. With `@Transactional`, it kept a database connection during that call and then needed a second one to save the transfer. Ten parallel transfers took all ten connections and waited for each other until they timed out. Now each query takes a connection only while it runs, and `open-in-view` is off for the same reason. A Testcontainers test runs 20 parallel transfers on a pool of 5 connections.
+
 **Why separate Redis instances per service?**
 Each service owns its own cache/rate-limit data. Shared Redis would create implicit coupling between services and make independent scaling harder.
 
@@ -251,11 +260,14 @@ Service-to-service calls (Transaction → Account) should not carry the user's J
 
 ```bash
 cd account-service && mvn test -Dtest='AccountServiceTest,AccountServiceIntegrationTest'
-cd transaction-service && mvn test -Dtest='TransferServiceTest'
+cd transaction-service && mvn test -Dtest='TransferServiceTest,TransferServiceIntegrationTest,TransferCompletedEventTypeTest'
+cd notification-service && mvn test -Dtest='TransferCompletedEventTypeTest'
 ```
 
 - `AccountServiceTest`, `TransferServiceTest` — unit tests (Mockito): transfers, freeze/unfreeze, idempotency, failure handling
 - `AccountServiceIntegrationTest` — real PostgreSQL via Testcontainers (needs Docker): concurrent transfers never overspend, opposite transfers don't deadlock
+- `TransferServiceIntegrationTest` — real PostgreSQL via Testcontainers (needs Docker): more parallel transfers than database connections all complete
+- `TransferCompletedEventTypeTest` — in both services: the producer and the consumer agree on the Kafka event type
 
 ---
 
@@ -276,6 +288,7 @@ FinCore/
 ├── transaction-service/      # Transfers, Kafka producer, Redis
 ├── notification-service/     # Kafka consumer, email
 ├── fincore-gateway/          # API Gateway, JWT validation
+├── load-test/                # k6 load test
 ├── docker-compose.yaml       # Full infrastructure + services
 └── pom.xml                   # Parent POM
 ```
