@@ -24,6 +24,9 @@ public class KafkaConfiguration {
         config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JacksonJsonSerializer.class);
         config.put(ProducerConfig.ACKS_CONFIG, "all");
         config.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
+        // notification-service has its own event class, so send a shared name instead of our class name
+        config.put(JacksonJsonSerializer.TYPE_MAPPINGS,
+                "transferCompletedEvent:com.pm.transactionservice.events.TransferCompletedEvent");
 
         return new DefaultKafkaProducerFactory<>(config);
     }
