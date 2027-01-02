@@ -38,6 +38,8 @@ public class KafkaConfiguration {
                         "transferCompletedEvent:com.pm.notificationservice.events.TransferCompletedEvent");
         config.put(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS, JacksonJsonDeserializer.class);
         config.put(ConsumerConfig.GROUP_ID_CONFIG, "notification-service");
+        // on the very first start, also read events that were sent before this service was up
+        config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
 
         return new DefaultKafkaConsumerFactory<>(config);
     }
