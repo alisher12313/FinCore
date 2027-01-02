@@ -4,7 +4,7 @@
 
 ## Run it
 
-1. Start the system and set up Keycloak as described in the [main README](../README.md). Use a development setup: the next step adds 4,000 users and accounts to your local databases.
+1. Start the system as described in the [main README](../README.md). Use a development setup: step 3 adds 4,000 users and accounts to your local databases.
 2. Install [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/).
 3. Create the test users. This takes a few minutes, and their tokens last 8 hours.
    ```bash

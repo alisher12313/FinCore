@@ -35,7 +35,7 @@ A banking microservices system built with Java, Spring Boot, and modern cloud-na
                    │Notification Svc  │◄──────────────────┘
                    │   Port 8084      │
                    │   MongoDB        │
-                   │   Gmail SMTP     │
+                   │   Email (SMTP)   │
                    └──────────────────┘
 ```
 
@@ -48,7 +48,7 @@ A banking microservices system built with Java, Spring Boot, and modern cloud-na
 | API Gateway | 8085 | Central entry point, JWT validation, routing | — |
 | Account Service | 8080 | Account management, multi-currency, caching | PostgreSQL + Redis |
 | Transaction Service | 8082 | Transfers, idempotency, rate limiting, audit logs | PostgreSQL + MongoDB + Redis |
-| Notification Service | 8084 | Kafka consumer, real email notifications | MongoDB |
+| Notification Service | 8084 | Kafka consumer, email notifications | MongoDB |
 
 ---
 
@@ -74,7 +74,7 @@ A banking microservices system built with Java, Spring Boot, and modern cloud-na
 - **Idempotent transfers** — per-user idempotency keys claimed atomically in Redis (`SET NX`) before any money moves, with the PostgreSQL unique constraint as the durable fallback
 - **Rate limiting** — Redis-based fixed-window counter (5 transfers/min per user, keyed on the JWT subject)
 - **Concurrency-safe balances** — pessimistic row locks (`SELECT ... FOR UPDATE`) acquired in a fixed order to prevent double spending and deadlocks
-- **Event-driven notifications** — Kafka async pipeline with dead-letter topic recovery and real Gmail email delivery
+- **Event-driven notifications** — Kafka async pipeline with dead-letter topic recovery and email delivery through SMTP (a local Mailpit inbox by default, or Gmail)
 - **Dual-database architecture** — PostgreSQL for transactional data, MongoDB for immutable audit logs and notifications
 - **OAuth2 security** — Keycloak Authorization Code + PKCE for users, Client Credentials for service-to-service calls
 - **Response caching** — Redis `@Cacheable` on account profile reads with `@CacheEvict` on mutations
@@ -98,7 +98,7 @@ At a steady 500 requests per second, P95 is 16 ms.
 
 The first load test showed that parallel transfers blocked each other while waiting for database connections. [Design Decisions](#design-decisions) explains the cause and the fix.
 
-"Now" is the middle of three runs after warm-up, and "Before" is one run of the earlier code. Both ran on a 4-core, 15 GB cloud VM together with the databases, Kafka, Keycloak and k6. After every run, the balances added up and no transfer was left unfinished. All transfers used one currency, so the exchange-rate API was not part of the test. To run it yourself, see [load-test](load-test/README.md).
+"Now" is the middle of three runs after warm-up, and "Before" is one run of the earlier code. Both ran on a 4-core, 15 GB cloud VM together with the databases, Kafka, Keycloak and k6, with the four services running outside Docker. With everything in Docker, the middle of three runs was 1,276 requests per second with a P95 of 194 ms and no errors. After every run, the balances added up and no transfer was left unfinished. All transfers used one currency, so the exchange-rate API was not part of the test. To run it yourself, see [load-test](load-test/README.md).
 
 ---
 
@@ -117,20 +117,16 @@ POST /transfers
                                           │
                               Notification Service
                                   ├── Save notification → MongoDB
-                                  └── Send email → Gmail SMTP
+                                  └── Send email → Mailpit (default) or Gmail
 ```
 
 ---
 
 ## Getting Started
 
-### Prerequisites
-
-- Docker and Docker Compose
-- Java 21 (for local development)
-- Maven 3.9+
-
 ### Run with Docker Compose
+
+You only need Docker with Docker Compose.
 
 ```bash
 git clone https://github.com/alisher12313/FinCore.git
@@ -138,35 +134,51 @@ cd FinCore
 docker compose up --build
 ```
 
-This starts all infrastructure and services:
-- Keycloak at `http://localhost:9090`
-- Account Service at `http://localhost:8080`
-- Transaction Service at `http://localhost:8082`
-- Notification Service at `http://localhost:8084`
-- Gateway at `http://localhost:8085`
+The first start takes a few minutes because it builds the services. There is nothing to configure: Keycloak loads its realm, clients, roles and demo users from [`keycloak/fincore-realm.json`](keycloak/fincore-realm.json).
 
-### Keycloak Setup
+### Try it
 
-After first startup, configure Keycloak:
+Run the demo in a second terminal (on Windows, use Git Bash):
 
-1. Open `http://localhost:9090` → login with `admin/admin`
-2. Create realm: `fincore`
-3. Create client: `gateway-client` (Standard flow, PKCE enabled)
-4. Create client: `transfer-client` (Service accounts enabled, Client Credentials)
-5. Create roles: `user`, `admin`, `service`
-6. Assign `service` role to `transfer-client` service account
-7. Enable user registration and set `user` as default role
+```bash
+./demo.sh
+```
 
-### Environment Variables
+Alice and Bob log in and open accounts, and Alice sends Bob 250 KZT. The script repeats the same request to show that it isn't paid twice, then waits for the email.
 
-Sensitive values should be set via `.env` file (see `.env.example`):
+| What | Address | Login |
+|---|---|---|
+| API Gateway | `http://localhost:8085` | access token |
+| Emails (Mailpit) | `http://localhost:8025` | — |
+| Keycloak admin | `http://localhost:9090` | `admin` / `admin` |
 
-```env
-POSTGRES_PASSWORD=your_password
-MONGO_PASSWORD=your_password
-KEYCLOAK_ADMIN_PASSWORD=your_password
-GMAIL_APP_PASSWORD=your_gmail_app_password
-CURRENCY_API_KEY=your_api_key
+The demo users are `alice` and `bob` (role `user`) and `manager` (role `admin`, can freeze accounts). Each password is the same as the username. To call the API yourself, get a token first:
+
+```bash
+TOKEN=$(curl -s http://localhost:9090/realms/fincore/protocol/openid-connect/token \
+  -d grant_type=password -d client_id=demo-client -d username=alice -d password=alice \
+  | grep -o '"access_token":"[^"]*"' | cut -d'"' -f4)
+curl http://localhost:8085/account/my -H "Authorization: Bearer $TOKEN"
+```
+
+`demo-client` accepts a username and password only to keep the demo short. Real users log in or register in the browser through `gateway-client` (Authorization Code + PKCE).
+
+### Settings
+
+Everything has a default. To use your own passwords, a currency API key or a Gmail account, copy `.env.example` to `.env` and edit it before the first start. Transfers between different currencies need `CURRENCY_API_KEY`.
+
+The databases and Keycloak keep what they were first started with. If you ran an older version of FinCore, or change passwords later, start again with empty data (**this deletes all local accounts and transfers**):
+
+```bash
+docker compose down -v
+```
+
+### Run the services from your IDE
+
+This and the tests need Java 21 and Maven 3.9+. Start only the databases, Kafka, Keycloak and Mailpit, then run the four applications. Their default settings match these containers.
+
+```bash
+docker compose up -d postgres-account postgres-transaction mongo-transaction mongodb-notification redis-account redis-transaction kafka keycloak mailpit
 ```
 
 ---
@@ -276,7 +288,7 @@ cd notification-service && mvn test -Dtest='TransferCompletedEventTypeTest'
 - **Cross-service consistency** — the debit/credit (Account Service) and the transfer record (Transaction Service) live in different databases. If Transaction Service crashes after the Feign call, the transfer stays PENDING and needs reconciliation. A production system would use a Saga or a transactional outbox.
 - **Audit log and Kafka event are best-effort** — written after the transfer commits; failures are logged, not retried. A transactional outbox would guarantee delivery.
 - **Exchange rates are fetched inside the balance transaction**, so locks are held during an external HTTP call.
-- **Keycloak realm is configured manually** (see above) rather than imported from a realm export.
+- **The setup is for development only** — Keycloak runs in development mode over HTTP, and the realm file contains demo users with known passwords.
 
 ---
 
@@ -288,7 +300,9 @@ FinCore/
 ├── transaction-service/      # Transfers, Kafka producer, Redis
 ├── notification-service/     # Kafka consumer, email
 ├── fincore-gateway/          # API Gateway, JWT validation
+├── keycloak/                 # Realm with clients, roles and demo users
 ├── load-test/                # k6 load test
+├── demo.sh                   # Shows a transfer from login to email
 ├── docker-compose.yaml       # Full infrastructure + services
 └── pom.xml                   # Parent POM
 ```
