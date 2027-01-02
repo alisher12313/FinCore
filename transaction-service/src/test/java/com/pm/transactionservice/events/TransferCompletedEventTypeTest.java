@@ -6,6 +6,7 @@ import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.support.serializer.JacksonJsonSerializer;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -31,8 +32,11 @@ class TransferCompletedEventTypeTest {
                 .build();
         Headers headers = new RecordHeaders();
 
+        KafkaConfiguration configuration = new KafkaConfiguration();
+        ReflectionTestUtils.setField(configuration, "bootstrapServers", "localhost:9092");
+
         try (JacksonJsonSerializer<Object> serializer = new JacksonJsonSerializer<>()) {
-            serializer.configure(new KafkaConfiguration().producerFactory().getConfigurationProperties(), false);
+            serializer.configure(configuration.producerFactory().getConfigurationProperties(), false);
             serializer.serialize("transfer.completed", headers, event);
         }
 

@@ -1,3 +1,42 @@
+# Settings for running this service on your own machine, next to the containers from
+# docker-compose.yaml. Inside Docker, docker-compose.yaml replaces the addresses.
+# Your own application-dev.yaml (not committed) can override anything here.
+server:
+  port: 8080
+
 spring:
+  application:
+    name: account-service
   profiles:
     active: dev
+  datasource:
+    url: jdbc:postgresql://localhost:5450/account_db
+    username: account
+    password: ${POSTGRES_PASSWORD:password}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  data:
+    redis:
+      host: localhost
+      port: 6344
+  kafka:
+    producer:
+      bootstrap-servers: localhost:9092
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      acks: all
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:9090/realms/fincore
+          jwk-set-uri: ${KEYCLOAK_URL:http://localhost:9090}/realms/fincore/protocol/openid-connect/certs
+
+currency:
+  url: https://api.currencyapi.com/v3
+  api: ${CURRENCY_API_KEY:}
+
+app:
+  kafka-topics:
+    topic-change-account-status: account.status.changed

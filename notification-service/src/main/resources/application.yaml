@@ -1,4 +1,33 @@
+# Settings for running this service on your own machine, next to the containers from
+# docker-compose.yaml. Inside Docker, docker-compose.yaml replaces the addresses.
+# Your own application-dev.yaml (not committed) can override anything here.
+server:
+  port: 8084
+
 spring:
+  application:
+    name: notification-service
   profiles:
     active: dev
+  mongodb:
+    host: localhost
+    port: 27022
+    database: notification_db
+    username: notification
+    password: ${MONGO_PASSWORD:password}
+    authentication-database: admin
+  kafka:
+    bootstrap-servers: localhost:9092
+  mail:
+    # By default emails go to Mailpit, a local inbox: http://localhost:8025
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:noreply@fincore.example}
+    password: ${GMAIL_APP_PASSWORD:}
+    properties:
+      mail.smtp.starttls.enable: true
 
+app:
+  kafka-topics:
+    topic-account-status-changed: account.status.changed
+    transaction-complete-events-topic: transfer.completed

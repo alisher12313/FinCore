@@ -1,7 +1,58 @@
+# Settings for running this service on your own machine, next to the containers from
+# docker-compose.yaml. Inside Docker, docker-compose.yaml replaces the addresses.
+# Your own application-dev.yaml (not committed) can override anything here.
+server:
+  port: 8082
+
 spring:
+  application:
+    name: transaction-service
   profiles:
     active: dev
+  datasource:
+    url: jdbc:postgresql://localhost:5452/transaction_db
+    username: transaction
+    password: ${POSTGRES_PASSWORD:password}
   jpa:
+    hibernate:
+      ddl-auto: validate
     # With open-in-view a request keeps its database connection while it waits for
     # account-service, so the pool runs dry under load.
     open-in-view: false
+  mongodb:
+    host: localhost
+    port: 27020
+    database: transaction_db
+    username: transaction
+    password: ${MONGO_PASSWORD:password}
+    authentication-database: admin
+  data:
+    redis:
+      host: localhost
+      port: 6343
+  kafka:
+    bootstrap-servers: localhost:9092
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: http://localhost:9090/realms/fincore
+          jwk-set-uri: ${KEYCLOAK_URL:http://localhost:9090}/realms/fincore/protocol/openid-connect/certs
+      client:
+        registration:
+          account-m2m:
+            provider: keycloak
+            client-id: transfer-client
+            client-secret: ${TRANSFER_CLIENT_SECRET:local-dev-secret}
+            authorization-grant-type: client_credentials
+        provider:
+          keycloak:
+            token-uri: ${KEYCLOAK_URL:http://localhost:9090}/realms/fincore/protocol/openid-connect/token
+
+account:
+  service:
+    url: http://localhost:8080/account
+
+app:
+  kafka-topics:
+    topic-transaction-complete: transfer.completed
