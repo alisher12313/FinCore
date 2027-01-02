@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres-account:
     container_name: postgres-account
@@ -12,6 +10,11 @@ services:
       - postgres-account-data:/var/lib/postgresql/data
     ports:
       - "5450:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U account -d account_db"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     restart: unless-stopped
     networks:
       - fincore-network
@@ -40,6 +43,11 @@ services:
       - postgres-transaction-data:/var/lib/postgresql/data
     ports:
       - "5452:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U transaction -d transaction_db"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     restart: unless-stopped
     networks:
       - fincore-network
@@ -60,16 +68,17 @@ services:
       - fincore-network
   kafka:
     container_name: fincore-kafka
-    image: confluentinc/cp-kafka:latest
+    image: confluentinc/cp-kafka:8.4.2
     ports:
       - "9092:9092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker, controller
       KAFKA_CONTROLLER_QUORUM_VOTERS: '1@fincore-kafka:9093'
-      KAFKA_LISTENERS: 'PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093'
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://fincore-kafka:9092
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      # Containers connect to fincore-kafka:29092, programs on your machine to localhost:9092.
+      KAFKA_LISTENERS: 'PLAINTEXT://0.0.0.0:29092,HOST://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://fincore-kafka:29092,HOST://localhost:9092'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CLUSTER_ID: 4L62YDgVSOe6649zI7qWJw
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
@@ -128,6 +137,11 @@ services:
       - "5453:5432"
     volumes:
       - postgres-keycloak-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak_db"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
     restart: unless-stopped
     networks:
       - fincore-network
@@ -137,6 +151,7 @@ services:
     image: quay.io/keycloak/keycloak:26.2
     command:
       - start-dev
+      - --import-realm
     environment:
       KC_DB: postgres
       KC_DB_URL_HOST: postgres-keycloak
@@ -147,12 +162,31 @@ services:
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
 
+      # Tokens always name this address as their issuer, also when a container asks for one.
+      KC_HOSTNAME: http://localhost:9090
+      TRANSFER_CLIENT_SECRET: ${TRANSFER_CLIENT_SECRET:-local-dev-secret}
+
+    volumes:
+      - ./keycloak/fincore-realm.json:/opt/keycloak/data/import/fincore-realm.json:ro
+
     ports:
       - "9090:8080"
 
     depends_on:
-      - postgres-keycloak
+      postgres-keycloak:
+        condition: service_healthy
 
+    restart: unless-stopped
+    networks:
+      - fincore-network
+
+  # A local inbox for the emails FinCore sends: http://localhost:8025
+  mailpit:
+    container_name: fincore-mailpit
+    image: axllent/mailpit:v1.35
+    ports:
+      - "8025:8025"
+      - "1025:1025"
     restart: unless-stopped
     networks:
       - fincore-network
@@ -165,18 +199,23 @@ services:
     ports:
       - "8080:8080"
     environment:
+      SPRING_PROFILES_ACTIVE: docker
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-account:5432/account_db
-      SPRING_DATASOURCE_USERNAME: account
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
       SPRING_DATA_REDIS_HOST: redis-account
       SPRING_DATA_REDIS_PORT: 6379
-      SPRING_KAFKA_PRODUCER_BOOTSTRAP_SERVERS: fincore-kafka:9092
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://fincore-keycloak:8080/realms/fincore
+      SPRING_KAFKA_PRODUCER_BOOTSTRAP_SERVERS: fincore-kafka:29092
+      KEYCLOAK_URL: http://fincore-keycloak:8080
+      CURRENCY_API_KEY: ${CURRENCY_API_KEY:-}
     depends_on:
-      - postgres-account
-      - redis-account
-      - kafka
-      - keycloak
+      postgres-account:
+        condition: service_healthy
+      redis-account:
+        condition: service_started
+      kafka:
+        condition: service_started
+      keycloak:
+        condition: service_started
     restart: unless-stopped
     networks:
       - fincore-network
@@ -189,22 +228,29 @@ services:
     ports:
       - "8082:8082"
     environment:
+      SPRING_PROFILES_ACTIVE: docker
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres-transaction:5432/transaction_db
-      SPRING_DATASOURCE_USERNAME: transaction
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-password}
-      SPRING_DATA_MONGODB_HOST: mongodb-audit-logs
-      SPRING_DATA_MONGODB_PORT: 27017
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      SPRING_MONGODB_HOST: mongodb-audit-logs
+      SPRING_MONGODB_PORT: 27017
+      MONGO_PASSWORD: ${MONGO_PASSWORD:-password}
       SPRING_DATA_REDIS_HOST: redis-transaction
       SPRING_DATA_REDIS_PORT: 6379
-      SPRING_KAFKA_PRODUCER_BOOTSTRAP_SERVERS: fincore-kafka:9092
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://fincore-keycloak:8080/realms/fincore
-      ACCOUNT_SERVICE_URL: http://account-service:8080
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: fincore-kafka:29092
+      KEYCLOAK_URL: http://fincore-keycloak:8080
+      TRANSFER_CLIENT_SECRET: ${TRANSFER_CLIENT_SECRET:-local-dev-secret}
+      ACCOUNT_SERVICE_URL: http://account-service:8080/account
     depends_on:
-      - postgres-transaction
-      - mongo-transaction
-      - redis-transaction
-      - kafka
-      - account-service
+      postgres-transaction:
+        condition: service_healthy
+      mongo-transaction:
+        condition: service_started
+      redis-transaction:
+        condition: service_started
+      kafka:
+        condition: service_started
+      account-service:
+        condition: service_started
     restart: unless-stopped
     networks:
       - fincore-network
@@ -217,12 +263,19 @@ services:
     ports:
       - "8084:8084"
     environment:
-      SPRING_DATA_MONGODB_HOST: mongodb-notification-storage
-      SPRING_DATA_MONGODB_PORT: 27017
-      SPRING_KAFKA_CONSUMER_BOOTSTRAP_SERVERS: fincore-kafka:9092
+      SPRING_PROFILES_ACTIVE: docker
+      SPRING_MONGODB_HOST: mongodb-notification-storage
+      SPRING_MONGODB_PORT: 27017
+      MONGO_PASSWORD: ${MONGO_PASSWORD:-password}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: fincore-kafka:29092
+      MAIL_HOST: ${MAIL_HOST:-fincore-mailpit}
+      MAIL_PORT: ${MAIL_PORT:-1025}
+      MAIL_USERNAME: ${MAIL_USERNAME:-noreply@fincore.example}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
     depends_on:
       - mongodb-notification
       - kafka
+      - mailpit
     restart: unless-stopped
     networks:
       - fincore-network
@@ -235,9 +288,9 @@ services:
     ports:
       - "8085:8085"
     environment:
-      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: http://fincore-keycloak:8080/realms/fincore
       ACCOUNT_SERVICE_URL: http://account-service:8080
       TRANSACTION_SERVICE_URL: http://transaction-service:8082
+      KEYCLOAK_URL: http://fincore-keycloak:8080
     depends_on:
       - account-service
       - transaction-service
